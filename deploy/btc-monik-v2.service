@@ -1,0 +1,19 @@
+# Put into /etc/systemd/system/, then: systemctl daemon-reload && systemctl enable --now btc-monik-v2
+# The file must have LF line endings: with CRLF systemd passes "monitor.py\r" as the argument.
+[Unit]
+Description=BTC monik v2: blocks, mempool stream and degen signals with Discord alerts
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+# a separate user without a shell: the monitor needs no root, only write access to its own directory
+User=btcmon
+WorkingDirectory=/opt/btc-monik-v2
+# needs Python 3.11+ and websockets >= 11 for the mempool stream (Ubuntu 26.04: apt install python3-websockets)
+ExecStart=/usr/bin/python3 monitor.py
+# state.json is written atomically after every block, so a plain SIGTERM loses nothing
+Restart=always
+RestartSec=30
+
+[Install]
+WantedBy=multi-user.target

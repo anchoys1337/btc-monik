@@ -1,0 +1,114 @@
+# Copy to config.toml and set webhook_url. Every option is optional: defaults are used when it is missing.
+# Instead of writing the webhook to the file you can set the DISCORD_WEBHOOK_URL environment variable.
+
+[discord]
+# Discord: channel → Settings → Integrations → Webhooks → New Webhook → Copy URL
+webhook_url = ""
+# Optional: a separate feed channel with a short summary of EVERY block
+feed_webhook_url = ""
+# Optional: split alerts between channels. If empty, alerts of that kind go to webhook_url.
+# Service messages (start, watchdog, digest) always go to webhook_url.
+webhook_degen = ""   # early signals, mempool mints, mint progress      (env DISCORD_WEBHOOK_DEGEN)
+webhook_blocks = ""  # block composition, post-quantum, large swaps     (env DISCORD_WEBHOOK_BLOCKS)
+webhook_fees = ""    # fees and mempool floods                          (env DISCORD_WEBHOOK_FEES)
+# Ping on important alerts (fee spike, activity ≥ 2× threshold): "<@&ROLE_ID>", "<@USER_ID>" or "@here"
+mention = ""
+username = "BTC Monitor"
+
+[source]
+api_base = "https://mempool.space/api"        # fees, mempool, block summaries (/v1/*)
+raw_api_base = "https://blockstream.info/api"  # raw blocks/txs; "" — use api_base for everything (mempool.space throttles)
+explorer_url = "https://mempool.space"         # where links in alerts point
+ord_api_base = "https://ordinals.com"          # rune mint progress: how many times it was minted; "" — off
+alkanes_api = "https://api.alkanode.com/rpc"   # Alkanes names (Espo indexer) in labels; "" — off
+poll_interval = 15                             # seconds between new block checks
+fee_poll_interval = 60                         # seconds between mempool and fee polls
+
+[analysis]
+baseline_blocks = 36       # baseline = average of the last N blocks (~6 h)
+bootstrap_blocks = 6       # on the first run, build the baseline from the last N blocks
+max_catchup_blocks = 6     # after downtime, parse at most N missed blocks
+resolve_rune_names = 8     # how many runes per block to resolve from id (840000:3) to a name
+state_file = "state.json"
+blocks_log = "blocks.jsonl" # one line per block for later analysis; "" — do not write
+log_file = ""               # rotating log file (handy when running in the background)
+log_min_item_txs = 10       # blocks.jsonl keeps every protocol asset with at least this many txs (wallets, fee premium)
+
+[service]
+watchdog_no_block_min = 90  # alert if there is no new block for this many minutes (and a message when blocks resume)
+watchdog_api_fail_min = 15  # alert if the API keeps failing for this many minutes
+digest_hours = 6            # digest every N hours: blocks, alerts, top and new assets; 0 — off
+
+[homogeneity]
+# 1) Uniform activity: one asset (rune, BRC-20 ticker, collection, Alkanes contract, OP_RETURN prefix)
+item_share = 0.12           # ≥ 12% of block txs
+item_min_txs = 150          # and ≥ 150 txs
+item_baseline_mult = 2.0    # and ≥ 2× its own baseline
+# 2) A category fills the block: share of space OR share of txs ≥ threshold (table below) and ≥ N× the baseline
+category_baseline_mult = 2.0
+# 3) Unknown protocol or bot: many "plain" transactions of the same shape
+pattern_share = 0.15
+pattern_min_txs = 200
+pattern_baseline_mult = 3.0
+# 4) One address receives outputs from a large share of block txs
+address_share = 0.10
+address_min_txs = 200
+# One wave, one alert. A wave lasts while the activity passes the absolute threshold at least once
+# in cooldown_blocks blocks; within a wave it repeats only if the share grew escalate_factor times
+cooldown_blocks = 24        # ~4 h of silence ends the wave
+escalate_factor = 2.0
+# Silence what you do not need: key prefixes (keys are in the log: "алерт <key> | <title>")
+mute = []                   # for example ["item:alkanes:2:0:77", "cat:consolidation", "mempool_flood"]
+
+[homogeneity.category_share]
+runes = 0.35
+alkanes = 0.35
+inscription = 0.35
+brc20 = 0.25
+ord_json = 0.25
+stamps = 0.15
+op_return = 0.30
+consolidation = 0.60         # usual level: median 26% of space, 48% at the 90th percentile
+
+[early]
+# 7) Early signal: the asset is too small for rule 1 but new or rising. Entry: ≥ early_min_txs txs in a block
+#    AND (baseline < early_new_share: "new"; or baseline < early_rise_max_base and share ≥ early_rise_mult × baseline: "rising").
+#    Points: entry +2; ≥ 4× early_min_txs +1; ≥ 2× the previous block +1; crowd (≥20 wallets and ≥0.5 per tx) +1,
+#    from 100 wallets +2; fee ≥1.5× the block median +1, ≥3× +2; single bot (≥80% of txs to one address) −1
+early_min_txs = 40
+early_new_share = 0.002
+early_rise_max_base = 0.02
+early_rise_mult = 5.0
+early_min_score = 3         # points needed for an alert; HIGH (ping) from 5
+early_escalate = 3.0        # repeat within the same wave once txs per block grew 3×
+# 8) Large THORChain, Maya or LI.FI swap/payout: amount of the first output (at most 3 alerts per block)
+swap_alert_btc = 10.0
+
+[stream]
+# mempool.space mempool stream over WebSocket: every new tx is classified right away, before it is in a block.
+# Needs the websockets package (pip install websockets); without it the stream is off and the rest works.
+stream_enabled = true
+stream_url = "wss://mempool.space/api/v1/ws"
+stream_window_min = 10      # window: what entered the mempool in the last N minutes
+stream_min_txs = 50         # "mempool mint": at least this many txs of one asset in the window (points as in [early],
+                            # wallets are distinct payers, fee premium is relative to the median of the whole window)
+stream_cooldown_min = 60    # after longer silence the next burst counts as new; within a wave it repeats at ×3
+
+[fees]
+# Fee spike: next block median ≥ spike_mult × baseline AND ≥ spike_min sat/vB
+spike_mult = 3.0
+spike_min = 6.0
+spike_confirm_polls = 3     # the condition must hold for this many polls in a row (filters out flicker)
+spike_escalate = 2.0        # repeated alert (both for the mempool and expensive blocks) after another 2× growth
+spike_end_ratio = 0.6       # "back to normal" is below 60% of the entry threshold...
+spike_calm_polls = 3        # ...for this many polls in a row
+block_fee_mult = 3.0        # expensive block: median ≥ 3× baseline (and ≥ spike_min); a series of them is one wave
+mempool_growth_vmb = 15     # the mempool grew by 15 vMB...
+mempool_growth_window_min = 30   # ...in 30 minutes
+mempool_flood_cooldown_min = 60
+mempool_sample = 10         # how many fresh mempool txs to parse to explain a spike
+
+[post_quantum]
+# Single post-quantum transactions are experiments: no alert, they are only written to the log ("PQ: …").
+pq_min_txs = 150           # alert: this many PQ transactions in a block pay one address (bulk lock spends, a mint)
+pq_scheme_min_txs = 150    # fallback: this many PQ transactions of one scheme to different addresses (a mint by many people)

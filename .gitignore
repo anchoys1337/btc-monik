@@ -1,0 +1,9 @@
+config.toml
+state.json
+state.tmp
+state.broken-*
+blocks.jsonl
+*.log
+*.log.*
+__pycache__/
+.pytest_cache/
