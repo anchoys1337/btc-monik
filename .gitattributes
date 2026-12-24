@@ -1,0 +1,2 @@
+# systemd breaks on CRLF, so the unit file keeps LF even in Windows clones
+*.service text eol=lf
